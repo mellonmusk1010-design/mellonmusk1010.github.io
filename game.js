@@ -1,698 +1,829 @@
 const canvas = document.getElementById('gameCanvas');
 const ctx = canvas.getContext('2d');
 
-// 게임 설정 환경 변수
 const GRID_ROWS = 5;
 const GRID_COLS = 9;
-let cellWidth = 0;
-let cellHeight = 0;
-let gridStartX = 0;
-let gridStartY = 0;
+const SKEW_X = 14;
+const ROW_OFFSET = 0.95;
 
-const skewX = 14;
-const ROW_OFFSET_FACTOR = 0.95;
-
-// [FIX] UI 영역도 상수로 관리
-const UI_BAR_Y = 10;
-const UI_BAR_H = 120;
+const UI_Y = 10;
+const UI_H = 120;
 const CARD_Y = 55;
 const CARD_H = 35;
+const CARD_W = 100;
+const CARD_GAP = 110;
+const SHOVEL_X = 380;
+const SHOVEL_W = 60;
 
-// 게임 상태 변수
+const WAVE_DURATION_MS = 35000;
+const BASE_SPAWN_MS = 6000;
+const MIN_SPAWN_MS = 1200;
+const SPAWN_REDUCE_MS = 400;
+const NATURAL_SUN_MS = 9000;
+const SUNFLOWER_SUN_MS = 4000;
+const SUN_VALUE = 25;
+
+let viewW = 0;
+let viewH = 0;
+let cellW = 0;
+let cellH = 0;
+let gridX = 0;
+let gridY = 165;
+
 let isGameOver = false;
 let currentWave = 1;
 let waveTimer = 0;
-const WAVE_DURATION = 1800;
-let zombieSpawnInterval = 5000;
-let lastZombieSpawnTime = 0;
+let spawnInterval = BASE_SPAWN_MS;
+let lastSpawnTime = 0;
+let naturalSunTimer = 0;
+let sunflowerSunTimer = 0;
+let sunPoints = 150;
 
-// 게임 객체 저장소
 let plants = [];
 let zombies = [];
 let projectiles = [];
 let suns = [];
-let lawnMovers = [];
-let sunPoints = 200;
+let mowers = [];
 
-// 게임 오버 효과 변수
-let gameOverEffect = {
-    active: false,
+const waveBanner = {
+    state: 'in',
     alpha: 0,
-    scale: 0,
-    x: 0,
-    y: 0
+    timer: 0,
+    fadeIn: 500,
+    hold: 1400,
+    fadeOut: 700,
 };
 
-// 이미지 객체 선언 및 상태 관리
-const bgImage = new Image();
-const zombieImage = new Image();
-const sunflowerImage = new Image();
-const potatoImage = new Image();
-const plantImage = new Image();
-const sunImage = new Image();
-const shovelImage = new Image();
-const lawnMoverImage = new Image();
-const goldenImage = new Image();
+const gameOverFX = { active: false, alpha: 0, scale: 0 };
 
-let isBgLoaded = false;
-let isZombieLoaded = false;
-let isSunflowerLoaded = false;
-let isPotatoLoaded = false;
-let isPlantLoaded = false;
-let isSunLoaded = false;
-let isShovelLoaded = false;
-let isLawnMoverLoaded = false;
-let isGoldenLoaded = false;
+function makeImage(src) {
+    const img = new Image();
+    img.loaded = false;
+    img.onload = () => { img.loaded = true; };
+    img.onerror = () => { img.loaded = false; };
+    img.src = src;
+    return img;
+}
 
-bgImage.onload = () => { isBgLoaded = true; };
-zombieImage.onload = () => { isZombieLoaded = true; };
-sunflowerImage.onload = () => { isSunflowerLoaded = true; };
-potatoImage.onload = () => { isPotatoLoaded = true; };
-plantImage.onload = () => { isPlantLoaded = true; };
-sunImage.onload = () => { isSunLoaded = true; };
-shovelImage.onload = () => { isShovelLoaded = true; };
-lawnMoverImage.onload = () => { isLawnMoverLoaded = true; };
-goldenImage.onload = () => { isGoldenLoaded = true; };
-
-bgImage.src = 'all_image/background.png';
-zombieImage.src = 'all_image/zombie.png';
-sunflowerImage.src = 'all_image/sunflower.webp';
-potatoImage.src = 'all_image/potato.png';
-plantImage.src = 'all_image/plant.svg';
-sunImage.src = 'all_image/sun.webp';
-shovelImage.src = 'all_image/111px-Shovel2.webp';
-lawnMoverImage.src = 'all_image/zandi.webp';
-goldenImage.src = 'all_image/golden.jpg';
-
-const PLANT_TYPES = {
-    sunflower: { name: '해바라기', cost: 50, color: '#FFD700', img: sunflowerImage, getLoaded: () => isSunflowerLoaded, maxHp: 150 },
-    plant:     { name: '완두콩',   cost: 100, color: '#00FF00', img: plantImage,     getLoaded: () => isPlantLoaded,     maxHp: 300  },
-    potato:    { name: '감자벽',   cost: 50,  color: '#D2B48C', img: potatoImage,    getLoaded: () => isPotatoLoaded,    maxHp: 1500 }
+const IMG = {
+    bg: makeImage('all_image/background.png'),
+    zombie: makeImage('all_image/zombie.png'),
+    sun: makeImage('all_image/sun.webp'),
+    shovel: makeImage('all_image/111px-Shovel2.webp'),
+    mower: makeImage('all_image/zandi.webp'),
+    gameover: makeImage('golden.jpg'),
+    sunflower: makeImage('all_image/sunflower.webp'),
+    plant: makeImage('all_image/plant.svg'),
+    potato: makeImage('all_image/potato.png'),
 };
 
-let selectedPlantType = 'plant';
-let isShovelSelected = false;
+const PLANTS = {
+    sunflower: { name: '해바라기', cost: 50, color: '#FFD700', imgKey: 'sunflower', maxHp: 100, shootInterval: 0 },
+    plant: { name: '완두콩', cost: 100, color: '#00C853', imgKey: 'plant', maxHp: 300, shootInterval: 1200 },
+    potato: { name: '감자벽', cost: 75, color: '#D2B48C', imgKey: 'potato', maxHp: 1000, shootInterval: 0 },
+};
+const PLANT_TYPES = Object.keys(PLANTS);
 
-// ─────────────────────────────────────────
-// [FIX] 공통 좌표 계산 헬퍼 함수들
-// ─────────────────────────────────────────
+let selectedType = 'plant';
+let shovelMode = false;
+let cachedRect = null;
+let lastFrameTime = 0;
 
-/**
- * 그리드 셀의 화면 X 좌표(식물 중심) 반환
- */
-function cellCenterX(col, row) {
-    return gridStartX + (col * cellWidth) + ((GRID_ROWS - 1 - row) * skewX) + (cellWidth / 2);
+function getRect() {
+    if (!cachedRect) cachedRect = canvas.getBoundingClientRect();
+    return cachedRect;
 }
 
-/**
- * 그리드 셀의 화면 Y 좌표(식물 중심) 반환
- */
-function cellCenterY(row) {
-    return gridStartY + (row * cellHeight * ROW_OFFSET_FACTOR) + (cellHeight / 2);
+function cellCX(col, row) {
+    return gridX + col * cellW + (GRID_ROWS - 1 - row) * SKEW_X + cellW / 2;
 }
 
-/**
- * 마우스 좌표 → 그리드 (col, row) 변환
- * [FIX] ROW_OFFSET_FACTOR 반영 및 정수 경계 처리
- * @returns {{ col: number, row: number } | null}
- */
-function screenToGrid(mouseX, mouseY) {
-    // row 먼저 계산 (ROW_OFFSET_FACTOR 반영)
-    const row = Math.floor((mouseY - gridStartY) / (cellHeight * ROW_OFFSET_FACTOR));
+function cellCY(row) {
+    return gridY + row * cellH * ROW_OFFSET + cellH / 2;
+}
+
+function toCell(mx, my) {
+    const row = Math.floor((my - gridY) / (cellH * ROW_OFFSET));
     if (row < 0 || row >= GRID_ROWS) return null;
 
-    // 해당 row의 skew 보정 후 col 계산
-    const col = Math.floor((mouseX - gridStartX - ((GRID_ROWS - 1 - row) * skewX)) / cellWidth);
+    const col = Math.floor((mx - gridX - (GRID_ROWS - 1 - row) * SKEW_X) / cellW);
     if (col < 0 || col >= GRID_COLS) return null;
 
     return { col, row };
 }
 
-// ─────────────────────────────────────────
-
-function init() {
-    resizeCanvas();
-    initLawnMovers();
-
-    window.addEventListener('resize', () => {
-        resizeCanvas();
-        // lawnMover 위치 갱신
-        lawnMovers.forEach(lm => {
-            if (!lm.isTriggered) {
-                lm.x = gridStartX + ((GRID_ROWS - 1 - lm.row) * skewX) - 275;
-            }
-            lm.y = gridStartY + (lm.row * cellHeight * ROW_OFFSET_FACTOR) + (cellHeight / 2) - (lm.height / 2) - 40;
-        });
-
-        // [FIX] resize 시 식물 좌표도 재계산
-        plants.forEach(p => {
-            p.x = cellCenterX(p.col, p.row);
-            p.y = cellCenterY(p.row) + 5;
-        });
-
-        // [FIX] resize 시 좀비 Y도 재계산 (X는 현재 위치 유지)
-        zombies.forEach(z => {
-            z.y = gridStartY + (z.row * cellHeight * ROW_OFFSET_FACTOR) + (cellHeight / 2) - 135;
-        });
-    });
-
-    canvas.addEventListener('click', handleCanvasClick);
-
-    setInterval(spawnNaturalSun, 7000);
-    setInterval(produceSunflowerSun, 4000);
-
-    lastZombieSpawnTime = Date.now();
-    requestAnimationFrame(gameLoop);
+function mowerInitX(row) {
+    return gridX + (GRID_ROWS - 1 - row) * SKEW_X - 275;
 }
 
-function initLawnMovers() {
-    lawnMovers = [];
-    const imgH = 285;
+function mowerInitY(row) {
+    return gridY + row * cellH * ROW_OFFSET + cellH / 2 - 182;
+}
 
-    for (let r = 0; r < GRID_ROWS; r++) {
-        lawnMovers.push({
-            x: gridStartX + ((GRID_ROWS - 1 - r) * skewX) - 275,
-            y: gridStartY + (r * cellHeight * ROW_OFFSET_FACTOR) + (cellHeight / 2) - (imgH / 2) - 40,
-            row: r,
-            width: 390, height: imgH, speed: 0,
-            isTriggered: false, isActive: true
+function gameOverLineX(row) {
+    return gridX + (GRID_ROWS - 1 - row) * SKEW_X - 50;
+}
+
+function init() {
+    resize();
+    spawnMowers();
+
+    window.addEventListener('resize', onResize);
+    canvas.addEventListener('pointerdown', onPointerDown);
+
+    lastSpawnTime = performance.now();
+    lastFrameTime = lastSpawnTime;
+    requestAnimationFrame(loop);
+}
+
+function onResize() {
+    resize();
+    cachedRect = null;
+
+    for (const mower of mowers) {
+        if (!mower.triggered) mower.x = mowerInitX(mower.row);
+        mower.y = mowerInitY(mower.row);
+    }
+    for (const plant of plants) {
+        plant.x = cellCX(plant.col, plant.row);
+        plant.y = cellCY(plant.row) + 5;
+    }
+    for (const zombie of zombies) {
+        zombie.y = zombieY(zombie.row);
+    }
+}
+
+function resize() {
+    viewW = Math.max(720, window.innerWidth);
+    viewH = Math.max(520, window.innerHeight);
+    canvas.width = viewW;
+    canvas.height = viewH;
+
+    gridY = 165;
+    cellW = Math.max(58, Math.floor((viewW - 250) / (GRID_COLS + 4)));
+    cellH = Math.max(58, Math.floor((viewH - gridY - 80) / GRID_ROWS));
+    gridX = 205 + cellW * 3;
+}
+
+function zombieY(row) {
+    return gridY + row * cellH * ROW_OFFSET + cellH / 2 - 135;
+}
+
+function spawnMowers() {
+    mowers = [];
+    for (let row = 0; row < GRID_ROWS; row++) {
+        mowers.push({
+            row,
+            x: mowerInitX(row),
+            y: mowerInitY(row),
+            w: 390,
+            h: 285,
+            speed: 0,
+            triggered: false,
+            active: true,
         });
     }
 }
 
-function resizeCanvas() {
-    canvas.width = window.innerWidth;
-    canvas.height = window.innerHeight;
-
-    gridStartY = 165;
-    const tempCellWidth = Math.floor((canvas.width - 200 - 50) / (GRID_COLS + 4));
-    cellWidth = tempCellWidth;
-
-    cellHeight = Math.floor((canvas.height - gridStartY - 80) / GRID_ROWS);
-    gridStartX = 205 + (cellWidth * 3);
-}
-
 function spawnZombie() {
-    const randomRow = Math.floor(Math.random() * GRID_ROWS);
-    const yPos = gridStartY + (randomRow * cellHeight * ROW_OFFSET_FACTOR) + (cellHeight / 2) - 135;
-
-    const waveBonusHp = (currentWave - 1) * 20;
-    const baseHp = 150 + waveBonusHp;
-    const waveBonusSpeed = (currentWave - 1) * 0.1;
+    const row = Math.floor(Math.random() * GRID_ROWS);
+    const delta = currentWave - 1;
+    const hp = 120 + delta * 30 + Math.floor(delta / 3) * 50;
+    const speed = 0.45 + Math.min(delta * 0.08, 0.55);
 
     zombies.push({
-        x: canvas.width,
-        y: yPos,
-        row: randomRow,
-        width: 140,
-        height: 190,
-        hp: baseHp,
-        maxHp: baseHp,
-        speed: 0.5 + Math.min(waveBonusSpeed, 0.5)
+        x: viewW,
+        y: zombieY(row),
+        row,
+        w: 140,
+        h: 190,
+        hp,
+        maxHp: hp,
+        speed,
     });
+}
+
+function spawnWaveZombies() {
+    spawnZombie();
+    if (currentWave >= 4 && Math.random() < 0.35) spawnZombie();
+    if (currentWave >= 7 && Math.random() < 0.2) spawnZombie();
 }
 
 function spawnNaturalSun() {
     if (isGameOver) return;
-    const startX = Math.random() * (canvas.width - 200) + 100;
-    const targetY = Math.random() * (canvas.height - 300) + 100;
+
+    const maxY = Math.max(gridY + 80, viewH * 0.55);
     suns.push({
-        x: startX,
-        y: 0,
-        targetY: targetY,
-        width: 40,
-        height: 40,
-        speed: 1.5,
-        landedTime: null
+        x: Math.random() * Math.max(1, viewW - 250) + 120,
+        y: -44,
+        targetY: Math.random() * Math.max(1, maxY - gridY - 20) + gridY + 10,
+        speed: 0.8,
+        landed: null,
+        radius: 30,
+        w: 44,
+        h: 44,
     });
 }
 
-function produceSunflowerSun() {
+function spawnSunflowerSuns() {
     if (isGameOver) return;
-    plants.forEach(p => {
-        if (p.type === 'sunflower') {
-            suns.push({
-                x: p.x + (Math.random() * 40 - 20),
-                y: p.y,
-                targetY: p.y + 30,
-                width: 40,
-                height: 40,
-                speed: 1.0,
-                landedTime: null
-            });
+
+    for (const plant of plants) {
+        if (plant.type !== 'sunflower') continue;
+        suns.push({
+            x: plant.x + (Math.random() * 40 - 20),
+            y: plant.y,
+            targetY: plant.y + 40,
+            speed: 0.7,
+            landed: null,
+            radius: 30,
+            w: 44,
+            h: 44,
+        });
+    }
+}
+
+function onPointerDown(event) {
+    if (isGameOver) {
+        resetGame();
+        return;
+    }
+
+    const { mx, my } = pointerToCanvas(event);
+
+    if (collectSun(mx, my)) return;
+    if (handleUiClick(mx, my)) return;
+
+    const cell = toCell(mx, my);
+    if (!cell) return;
+
+    const plantIndex = plants.findIndex(plant => plant.col === cell.col && plant.row === cell.row);
+    if (shovelMode) {
+        if (plantIndex > -1) {
+            plants.splice(plantIndex, 1);
+            shovelMode = false;
         }
-    });
+        return;
+    }
+
+    const cfg = PLANTS[selectedType];
+    if (plantIndex === -1 && sunPoints >= cfg.cost) {
+        sunPoints -= cfg.cost;
+        plants.push({
+            col: cell.col,
+            row: cell.row,
+            x: cellCX(cell.col, cell.row),
+            y: cellCY(cell.row) + 5,
+            type: selectedType,
+            hp: cfg.maxHp,
+            maxHp: cfg.maxHp,
+            lastShot: 0,
+            shootInterval: cfg.shootInterval,
+        });
+    }
+}
+
+function pointerToCanvas(event) {
+    const rect = getRect();
+    return {
+        mx: (event.clientX - rect.left) * (canvas.width / rect.width),
+        my: (event.clientY - rect.top) * (canvas.height / rect.height),
+    };
+}
+
+function collectSun(mx, my) {
+    for (let i = suns.length - 1; i >= 0; i--) {
+        const sun = suns[i];
+        const cx = sun.x + sun.w / 2;
+        const cy = sun.y + sun.h / 2;
+        const dx = mx - cx;
+        const dy = my - cy;
+
+        if (dx * dx + dy * dy <= sun.radius * sun.radius) {
+            sunPoints += SUN_VALUE;
+            suns.splice(i, 1);
+            return true;
+        }
+    }
+    return false;
+}
+
+function handleUiClick(mx, my) {
+    if (my < CARD_Y || my > CARD_Y + CARD_H) return false;
+
+    const cardIndex = Math.floor((mx - 30) / CARD_GAP);
+    if (cardIndex >= 0 && cardIndex < PLANT_TYPES.length) {
+        const localX = (mx - 30) % CARD_GAP;
+        if (localX >= 0 && localX <= CARD_W) {
+            selectedType = PLANT_TYPES[cardIndex];
+            shovelMode = false;
+            return true;
+        }
+    }
+
+    if (mx >= SHOVEL_X && mx <= SHOVEL_X + SHOVEL_W) {
+        shovelMode = !shovelMode;
+        return true;
+    }
+
+    return true;
+}
+
+function resetGame() {
+    isGameOver = false;
+    currentWave = 1;
+    waveTimer = 0;
+    spawnInterval = BASE_SPAWN_MS;
+    lastSpawnTime = performance.now();
+    naturalSunTimer = 0;
+    sunflowerSunTimer = 0;
+    sunPoints = 150;
+    plants = [];
+    zombies = [];
+    projectiles = [];
+    suns = [];
+    selectedType = 'plant';
+    shovelMode = false;
+    gameOverFX.active = false;
+    gameOverFX.alpha = 0;
+    gameOverFX.scale = 0;
+    startWaveBanner();
+    spawnMowers();
+}
+
+function update(now, dt) {
+    if (isGameOver) {
+        if (gameOverFX.active) {
+            gameOverFX.scale = Math.min(gameOverFX.scale + 0.4 * dt, 10);
+            gameOverFX.alpha = Math.min(gameOverFX.alpha + 0.08 * dt, 0.95);
+        }
+        return;
+    }
+
+    updateWaveBanner(dt);
+    updateWave(now);
+    updateSunTimers(dt);
+    updateSuns(now, dt);
+    updateShooting(now);
+    updateProjectiles(dt);
+    updateMowers(dt);
+    updateZombies(dt);
+}
+
+function updateWave(now) {
+    waveTimer += now - lastFrameTime;
+    if (waveTimer >= WAVE_DURATION_MS) {
+        currentWave++;
+        waveTimer = 0;
+        spawnInterval = Math.max(MIN_SPAWN_MS, BASE_SPAWN_MS - currentWave * SPAWN_REDUCE_MS);
+        startWaveBanner();
+    }
+
+    if (now - lastSpawnTime > spawnInterval) {
+        spawnWaveZombies();
+        lastSpawnTime = now;
+    }
+}
+
+function updateSunTimers(dt) {
+    const elapsed = dt * 16.667;
+    naturalSunTimer += elapsed;
+    sunflowerSunTimer += elapsed;
+
+    if (naturalSunTimer >= NATURAL_SUN_MS) {
+        naturalSunTimer %= NATURAL_SUN_MS;
+        spawnNaturalSun();
+    }
+    if (sunflowerSunTimer >= SUNFLOWER_SUN_MS) {
+        sunflowerSunTimer %= SUNFLOWER_SUN_MS;
+        spawnSunflowerSuns();
+    }
+}
+
+function startWaveBanner() {
+    waveBanner.state = 'in';
+    waveBanner.alpha = 0;
+    waveBanner.timer = 0;
+}
+
+function updateWaveBanner(dt) {
+    const banner = waveBanner;
+    if (!banner.state) return;
+
+    banner.timer += dt * 16.667;
+
+    if (banner.state === 'in') {
+        banner.alpha = banner.timer / banner.fadeIn;
+        if (banner.timer >= banner.fadeIn) {
+            banner.state = 'hold';
+            banner.timer = 0;
+            banner.alpha = 1;
+        }
+    } else if (banner.state === 'hold') {
+        if (banner.timer >= banner.hold) {
+            banner.state = 'out';
+            banner.timer = 0;
+        }
+    } else if (banner.state === 'out') {
+        banner.alpha = 1 - banner.timer / banner.fadeOut;
+        if (banner.timer >= banner.fadeOut) {
+            banner.state = null;
+            banner.alpha = 0;
+        }
+    }
+}
+
+function updateSuns(now, dt) {
+    for (let i = suns.length - 1; i >= 0; i--) {
+        const sun = suns[i];
+        if (sun.y < sun.targetY) {
+            sun.y = Math.min(sun.targetY, sun.y + sun.speed * dt);
+        } else {
+            if (sun.landed === null) sun.landed = now;
+            if (now - sun.landed > 6000) suns.splice(i, 1);
+        }
+    }
+}
+
+function updateShooting(now) {
+    const frontX = new Array(GRID_ROWS).fill(Infinity);
+    for (const zombie of zombies) {
+        if (zombie.x < frontX[zombie.row]) frontX[zombie.row] = zombie.x;
+    }
+
+    for (const plant of plants) {
+        if (plant.shootInterval === 0) continue;
+        const front = frontX[plant.row];
+        if (front < Infinity && front > plant.x && now - plant.lastShot > plant.shootInterval) {
+            projectiles.push({ x: plant.x + 20, y: plant.y - 10, row: plant.row, speed: 5, dmg: 25 });
+            plant.lastShot = now;
+        }
+    }
+}
+
+function updateProjectiles(dt) {
+    const zombiesByRow = Array.from({ length: GRID_ROWS }, () => []);
+    for (const zombie of zombies) zombiesByRow[zombie.row].push(zombie);
+
+    for (let i = projectiles.length - 1; i >= 0; i--) {
+        const projectile = projectiles[i];
+        projectile.x += projectile.speed * dt;
+
+        if (projectile.x > viewW) {
+            projectiles.splice(i, 1);
+            continue;
+        }
+
+        const hitZombie = zombiesByRow[projectile.row].find(
+            zombie => projectile.x >= zombie.x && projectile.x <= zombie.x + zombie.w
+        );
+        if (!hitZombie) continue;
+
+        hitZombie.hp -= projectile.dmg;
+        if (hitZombie.hp <= 0) hitZombie.dead = true;
+        projectiles.splice(i, 1);
+    }
+
+    zombies = zombies.filter(zombie => !zombie.dead);
+}
+
+function updateMowers(dt) {
+    for (const mower of mowers) {
+        if (!mower.active || !mower.triggered) continue;
+
+        mower.x += mower.speed * dt;
+        if (mower.x > viewW) {
+            mower.active = false;
+            continue;
+        }
+
+        for (const zombie of zombies) {
+            if (zombie.row === mower.row && zombie.x <= mower.x + 120 && zombie.x + zombie.w >= mower.x + 50) {
+                zombie.dead = true;
+            }
+        }
+    }
+
+    zombies = zombies.filter(zombie => !zombie.dead);
+}
+
+function updateZombies(dt) {
+    const plantsByRow = Array.from({ length: GRID_ROWS }, () => []);
+    for (const plant of plants) plantsByRow[plant.row].push(plant);
+
+    for (const zombie of zombies) {
+        const target = plantsByRow[zombie.row].find(
+            plant => zombie.x <= plant.x + 10 && zombie.x + zombie.w >= plant.x - 40
+        );
+
+        if (target) {
+            target.hp -= (1.2 + (currentWave - 1) * 0.08) * dt;
+            if (target.hp <= 0) target.dead = true;
+        } else {
+            zombie.x -= zombie.speed * dt;
+        }
+
+        const mower = mowers.find(item => item.row === zombie.row && item.active);
+        if (mower && !mower.triggered && zombie.x < mower.x + mower.w) {
+            mower.triggered = true;
+            mower.speed = 5;
+        } else if (!mower && zombie.x < gameOverLineX(zombie.row)) {
+            triggerGameOver();
+        }
+    }
+
+    plants = plants.filter(plant => !plant.dead);
 }
 
 function triggerGameOver() {
     if (isGameOver) return;
     isGameOver = true;
-
-    gameOverEffect.active = true;
-    gameOverEffect.alpha = 0;
-    gameOverEffect.scale = 0;
-    gameOverEffect.x = canvas.width / 2;
-    gameOverEffect.y = canvas.height / 2;
+    gameOverFX.active = true;
+    gameOverFX.alpha = 0;
+    gameOverFX.scale = 0;
 }
 
-// ─────────────────────────────────────────
-// [FIX] 클릭 핸들러 전면 개선
-// ─────────────────────────────────────────
-function handleCanvasClick(e) {
-    if (isGameOver) return;
+function draw(now) {
+    ctx.clearRect(0, 0, viewW, viewH);
 
-    const rect = canvas.getBoundingClientRect();
-    const mouseX = e.clientX - rect.left;
-    const mouseY = e.clientY - rect.top;
+    drawBackground();
+    drawUI();
+    drawMowers();
+    drawPlants();
+    drawZombies();
+    drawProjectiles();
+    drawSuns(now);
+    drawWaveBanner();
 
-    // 1. 햇빛 줍기 (최우선)
-    for (let i = suns.length - 1; i >= 0; i--) {
-        const s = suns[i];
-        if (mouseX >= s.x && mouseX <= s.x + s.width &&
-            mouseY >= s.y && mouseY <= s.y + s.height) {
-            sunPoints += 25;
-            suns.splice(i, 1);
-            return;
-        }
-    }
+    if (isGameOver) drawGameOver();
+}
 
-    // 2. UI 카드 클릭 - [FIX] CARD_Y / CARD_H 상수 사용으로 일관성 확보
-    if (mouseY >= CARD_Y && mouseY <= CARD_Y + CARD_H) {
-        let cardX = 30;
-        const keys = Object.keys(PLANT_TYPES);
-        for (const type of keys) {
-            if (mouseX >= cardX && mouseX <= cardX + 100) {
-                selectedPlantType = type;
-                isShovelSelected = false;
-                return;
-            }
-            cardX += 110;
-        }
-        // 삽 버튼
-        if (mouseX >= 380 && mouseX <= 440) {
-            // [FIX] 삽이 이미 선택된 상태면 토글로 해제
-            isShovelSelected = !isShovelSelected;
-            return;
-        }
-        return; // UI 영역 클릭이지만 아무 버튼도 아님 → 그리드 클릭 방지
-    }
-
-    // 3. 그리드 클릭
-    // [FIX] screenToGrid 헬퍼 사용으로 ROW_OFFSET_FACTOR 올바르게 반영
-    const cell = screenToGrid(mouseX, mouseY);
-    if (!cell) {
-        // [FIX] 삽: 그리드 밖 빈 공간 클릭해도 해제되지 않도록 수정 (기존엔 해제됐음)
+function drawBackground() {
+    if (IMG.bg.loaded) {
+        ctx.drawImage(IMG.bg, 0, 0, viewW, viewH);
         return;
     }
-
-    const { col, row } = cell;
-    const existingPlantIndex = plants.findIndex(p => p.col === col && p.row === row);
-
-    if (isShovelSelected) {
-        if (existingPlantIndex > -1) {
-            plants.splice(existingPlantIndex, 1);
-        }
-        // [FIX] 삽은 식물을 제거한 경우에만 선택 해제 (빈 칸 클릭엔 유지)
-        if (existingPlantIndex > -1) {
-            isShovelSelected = false;
-        }
-    } else {
-        const currentConfig = PLANT_TYPES[selectedPlantType];
-        if (existingPlantIndex === -1 && sunPoints >= currentConfig.cost) {
-            sunPoints -= currentConfig.cost;
-
-            // [FIX] cellCenterX/Y 헬퍼로 일관된 식물 좌표 계산
-            plants.push({
-                col,
-                row,
-                x: cellCenterX(col, row),
-                y: cellCenterY(row) + 5,
-                type: selectedPlantType,
-                hp: currentConfig.maxHp,
-                maxHp: currentConfig.maxHp,
-                lastShot: 0,
-                shootInterval: 1500
-            });
-        }
-    }
-}
-
-function update() {
-    if (isGameOver) {
-        if (gameOverEffect.active) {
-            gameOverEffect.scale += 0.4;
-            gameOverEffect.alpha += 0.08;
-            if (gameOverEffect.scale >= 6.0) {
-                gameOverEffect.scale = 6.0;
-            }
-        }
-        return;
-    }
-
-    const now = Date.now();
-
-    waveTimer++;
-    if (waveTimer >= WAVE_DURATION) {
-        currentWave++;
-        waveTimer = 0;
-        zombieSpawnInterval = Math.max(1500, 5000 - (currentWave * 500));
-    }
-
-    if (now - lastZombieSpawnTime > zombieSpawnInterval) {
-        spawnZombie();
-        lastZombieSpawnTime = now;
-    }
-
-    // 태양 낙하 및 만료
-    for (let i = suns.length - 1; i >= 0; i--) {
-        const s = suns[i];
-        if (s.y < s.targetY) {
-            s.y += s.speed;
-        } else {
-            if (s.landedTime === null) {
-                s.landedTime = now;
-            }
-            if (now - s.landedTime > 6000) {
-                suns.splice(i, 1);
-            }
-        }
-    }
-
-    // 식물 사격
-    plants.forEach(plant => {
-        if (plant.type === 'plant') {
-            const zombieInRow = zombies.some(z => z.row === plant.row && z.x > plant.x);
-            if (zombieInRow && now - plant.lastShot > plant.shootInterval) {
-                projectiles.push({
-                    x: plant.x + 20,
-                    y: plant.y - 10,
-                    row: plant.row,
-                    speed: 4,
-                    damage: 20
-                });
-                plant.lastShot = now;
-            }
-        }
-    });
-
-    // [FIX] 투사체 이동 및 좀비 충돌 - splice 후 인덱스 꼬임 방지
-    for (let i = projectiles.length - 1; i >= 0; i--) {
-        const p = projectiles[i];
-        p.x += p.speed;
-
-        if (p.x > canvas.width) {
-            projectiles.splice(i, 1);
-            continue;
-        }
-
-        let hit = false;
-        for (let j = zombies.length - 1; j >= 0; j--) {
-            const z = zombies[j];
-            if (p.row === z.row && p.x >= z.x && p.x <= z.x + z.width) {
-                z.hp -= p.damage;
-                if (z.hp <= 0) {
-                    zombies.splice(j, 1);
-                }
-                projectiles.splice(i, 1);
-                hit = true;
-                break; // [FIX] break 후 외부 루프도 즉시 continue로 넘김
-            }
-        }
-        if (hit) continue;
-    }
-
-    // 잔디 깎기
-    for (let i = lawnMovers.length - 1; i >= 0; i--) {
-        const lm = lawnMovers[i];
-        if (!lm.isActive) continue;
-
-        if (lm.isTriggered) {
-            lm.x += lm.speed;
-            if (lm.x > canvas.width) {
-                lm.isActive = false;
-                continue;
-            }
-
-            for (let j = zombies.length - 1; j >= 0; j--) {
-                const z = zombies[j];
-                if (z.row === lm.row && z.x <= lm.x + 120 && z.x + z.width >= lm.x + 50) {
-                    zombies.splice(j, 1);
-                }
-            }
-        }
-    }
-
-    // 좀비 이동 및 식물 공격
-    for (let i = zombies.length - 1; i >= 0; i--) {
-        const z = zombies[i];
-        const targetPlant = plants.find(p => p.row === z.row && z.x <= p.x + 10 && z.x + z.width >= p.x - 40);
-
-        if (targetPlant) {
-            targetPlant.hp -= 1.5;
-            if (targetPlant.hp <= 0) {
-                const idx = plants.indexOf(targetPlant);
-                if (idx > -1) plants.splice(idx, 1);
-            }
-        } else {
-            z.x -= z.speed;
-        }
-
-        // [FIX] triggerLimit: lawnMover의 실제 초기 X 기준으로 계산
-        //       기존 코드는 gridStartX 기준 음수가 나올 수 있어 화면 밖 좀비가 즉시 게임오버 유발
-        const lm = lawnMovers.find(l => l.row === z.row && l.isActive);
-        if (lm && !lm.isTriggered) {
-            const triggerLimit = lm.x + lm.width * 0.4; // 잔디깎기 앞부분 도달 시 발동
-            if (z.x < triggerLimit) {
-                lm.isTriggered = true;
-                lm.speed = 5;
-            }
-        } else if (!lm || !lm.isActive) {
-            // 잔디깎기가 없거나 이미 지나간 라인에 좀비가 끝까지 온 경우
-            const gameOverX = gridStartX + ((GRID_ROWS - 1 - z.row) * skewX) - 50;
-            if (z.x < gameOverX) {
-                triggerGameOver();
-            }
-        }
-    }
-}
-
-function draw() {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
 
     ctx.fillStyle = '#228B22';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillRect(0, 0, viewW, viewH);
 
-    if (isBgLoaded) {
-        ctx.drawImage(bgImage, 0, 0, canvas.width, canvas.height);
-    } else {
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
-        ctx.lineWidth = 2;
-        for (let r = 0; r <= GRID_ROWS; r++) {
-            ctx.beginPath();
-            ctx.moveTo(gridStartX + ((GRID_ROWS - r) * skewX), gridStartY + r * cellHeight * ROW_OFFSET_FACTOR);
-            ctx.lineTo(gridStartX + ((GRID_ROWS - r) * skewX) + GRID_COLS * cellWidth, gridStartY + r * cellHeight * ROW_OFFSET_FACTOR);
-            ctx.stroke();
-        }
-        for (let c = 0; c <= GRID_COLS; c++) {
-            ctx.beginPath();
-            ctx.moveTo(gridStartX + c * cellWidth + (GRID_ROWS * skewX), gridStartY);
-            ctx.lineTo(gridStartX + c * cellWidth, gridStartY + GRID_ROWS * cellHeight * ROW_OFFSET_FACTOR);
-            ctx.stroke();
-        }
+    ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+    ctx.lineWidth = 1;
+    for (let row = 0; row <= GRID_ROWS; row++) {
+        const y = gridY + row * cellH * ROW_OFFSET;
+        ctx.beginPath();
+        ctx.moveTo(gridX + (GRID_ROWS - row) * SKEW_X, y);
+        ctx.lineTo(gridX + (GRID_ROWS - row) * SKEW_X + GRID_COLS * cellW, y);
+        ctx.stroke();
     }
+    for (let col = 0; col <= GRID_COLS; col++) {
+        ctx.beginPath();
+        ctx.moveTo(gridX + col * cellW + GRID_ROWS * SKEW_X, gridY);
+        ctx.lineTo(gridX + col * cellW, gridY + GRID_ROWS * cellH * ROW_OFFSET);
+        ctx.stroke();
+    }
+}
 
-    // UI 배경
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
-    ctx.fillRect(10, UI_BAR_Y, canvas.width - 20, UI_BAR_H);
+function drawUI() {
+    ctx.fillStyle = 'rgba(0,0,0,0.7)';
+    ctx.fillRect(10, UI_Y, viewW - 20, UI_H);
 
     ctx.fillStyle = '#FFD700';
     ctx.font = 'bold 20px Arial';
-    ctx.fillText(`SUN: ${sunPoints}`, 30, 40);
+    ctx.fillText(`햇빛 ${sunPoints}`, 30, 40);
 
-    ctx.fillStyle = '#FF4500';
-    ctx.font = 'bold 20px Arial';
-    ctx.fillText(`WAVE: ${currentWave}`, 500, 40);
+    ctx.fillStyle = '#FF6A00';
+    ctx.fillText(`WAVE ${currentWave}`, 500, 40);
 
-    // 식물 카드
+    const barW = 160;
+    const barX = 490;
+    const barY = 48;
+    const progress = Math.min(1, waveTimer / WAVE_DURATION_MS);
+    ctx.fillStyle = '#333';
+    ctx.fillRect(barX, barY, barW, 8);
+    ctx.fillStyle = '#FF6A00';
+    ctx.fillRect(barX, barY, barW * progress, 8);
+
     let cardX = 30;
-    Object.keys(PLANT_TYPES).forEach(type => {
-        const pData = PLANT_TYPES[type];
-        // [FIX] 선택 테두리 강조로 가독성 향상
-        ctx.fillStyle = (!isShovelSelected && selectedPlantType === type) ? '#CC0000' : '#444';
-        ctx.fillRect(cardX, CARD_Y, 100, CARD_H);
-        if (!isShovelSelected && selectedPlantType === type) {
-            ctx.strokeStyle = '#FF0';
-            ctx.lineWidth = 2;
-            ctx.strokeRect(cardX, CARD_Y, 100, CARD_H);
-        }
-        ctx.fillStyle = '#FFF';
-        ctx.font = '12px Arial';
-        ctx.fillText(`${pData.name}(${pData.cost})`, cardX + 5, CARD_Y + 22);
-        cardX += 110;
-    });
+    for (const type of PLANT_TYPES) {
+        const cfg = PLANTS[type];
+        const selected = !shovelMode && selectedType === type;
+        const canAfford = sunPoints >= cfg.cost;
 
-    // 삽 버튼
-    ctx.fillStyle = isShovelSelected ? '#CC0000' : '#444';
-    ctx.fillRect(380, CARD_Y, 60, CARD_H);
-    if (isShovelSelected) {
-        ctx.strokeStyle = '#FF0';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(380, CARD_Y, 60, CARD_H);
+        ctx.fillStyle = selected ? '#8B0000' : (canAfford ? '#444' : '#2a2a2a');
+        ctx.fillRect(cardX, CARD_Y, CARD_W, CARD_H);
+
+        if (selected) {
+            ctx.strokeStyle = '#FFD700';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(cardX, CARD_Y, CARD_W, CARD_H);
+        }
+
+        ctx.globalAlpha = canAfford ? 1 : 0.45;
+        ctx.fillStyle = '#FFF';
+        ctx.font = '11px Arial';
+        ctx.fillText(cfg.name, cardX + 5, CARD_Y + 14);
+        ctx.fillStyle = canAfford ? '#FFD700' : '#FF6060';
+        ctx.fillText(`햇빛 ${cfg.cost}`, cardX + 5, CARD_Y + 28);
+        ctx.globalAlpha = 1;
+
+        cardX += CARD_GAP;
     }
-    if (isShovelLoaded) {
-        ctx.drawImage(shovelImage, 395, CARD_Y + 2, 30, 30);
+
+    ctx.fillStyle = shovelMode ? '#8B0000' : '#444';
+    ctx.fillRect(SHOVEL_X, CARD_Y, SHOVEL_W, CARD_H);
+    if (shovelMode) {
+        ctx.strokeStyle = '#FFD700';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(SHOVEL_X, CARD_Y, SHOVEL_W, CARD_H);
+    }
+
+    if (IMG.shovel.loaded) {
+        ctx.drawImage(IMG.shovel, SHOVEL_X + 15, CARD_Y + 2, 30, 30);
     } else {
         ctx.fillStyle = '#FFF';
         ctx.font = '12px Arial';
-        ctx.fillText('삽', 400, CARD_Y + 22);
+        ctx.fillText('삽', SHOVEL_X + 22, CARD_Y + 22);
     }
+}
 
-    // 잔디깎기
-    lawnMovers.forEach(lm => {
-        if (lm.isActive) {
-            if (isLawnMoverLoaded) {
-                ctx.drawImage(lawnMoverImage, lm.x, lm.y, lm.width, lm.height);
-            } else {
-                ctx.fillStyle = '#808080';
-                ctx.fillRect(lm.x, lm.y, lm.width, lm.height);
-                ctx.fillStyle = '#FFF';
-                ctx.font = '14px Arial';
-                ctx.fillText('Mower', lm.x + (lm.width / 2) - 20, lm.y + (lm.height / 2));
-            }
+function drawWaveBanner() {
+    const banner = waveBanner;
+    if (!banner.state && banner.alpha <= 0) return;
+
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, banner.alpha));
+
+    const bannerH = 110;
+    const bannerY = viewH / 2 - bannerH / 2;
+    ctx.fillStyle = 'rgba(0,0,0,0.65)';
+    ctx.fillRect(0, bannerY, viewW, bannerH);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = 'bold 64px Arial';
+    ctx.fillStyle = '#FF6A00';
+    ctx.shadowColor = 'rgba(255,100,0,0.6)';
+    ctx.shadowBlur = 18;
+    ctx.fillText(`WAVE ${currentWave}`, viewW / 2, viewH / 2 - 12);
+    ctx.shadowBlur = 0;
+
+    ctx.font = '22px Arial';
+    ctx.fillStyle = '#FFD700';
+    ctx.fillText(waveSubtitle(currentWave), viewW / 2, viewH / 2 + 32);
+    ctx.restore();
+}
+
+function waveSubtitle(wave) {
+    if (wave === 1) return '준비하세요!';
+    if (wave === 2) return '좀비들이 더 몰려옵니다';
+    if (wave === 3) return '속도가 빨라지고 있어요';
+    if (wave === 5) return '대규모 침공 시작!';
+    if (wave === 7) return '강한 좀비 무리 등장!';
+    if (wave % 5 === 0) return `${wave}웨이브, 한계를 시험합니다`;
+    return '좀비가 더 강해졌습니다';
+}
+
+function drawMowers() {
+    for (const mower of mowers) {
+        if (!mower.active) continue;
+        if (IMG.mower.loaded) {
+            ctx.drawImage(IMG.mower, mower.x, mower.y, mower.w, mower.h);
+        } else {
+            ctx.fillStyle = '#808080';
+            ctx.fillRect(mower.x, mower.y, mower.w, mower.h);
+            ctx.fillStyle = '#FFF';
+            ctx.font = '14px Arial';
+            ctx.fillText('Mower', mower.x + mower.w / 2 - 20, mower.y + mower.h / 2);
         }
-    });
+    }
+}
 
-    // 식물 그리기
-    plants.forEach(plant => {
-        const config = PLANT_TYPES[plant.type];
-        if (config.getLoaded()) {
-            ctx.drawImage(config.img, plant.x - 30, plant.y - 45, 60, 90);
+function drawPlants() {
+    for (const plant of plants) {
+        const cfg = PLANTS[plant.type];
+        const img = IMG[cfg.imgKey];
+
+        if (img.loaded) {
+            ctx.drawImage(img, plant.x - 30, plant.y - 45, 60, 90);
         } else {
             ctx.beginPath();
             ctx.arc(plant.x, plant.y, 25, 0, Math.PI * 2);
-            ctx.fillStyle = config.color;
+            ctx.fillStyle = cfg.color;
             ctx.fill();
         }
-    });
 
-    // 식물 체력바
-    plants.forEach(plant => {
-        const plantHpPercent = Math.max(0, Math.min(1, plant.hp / plant.maxHp));
-        ctx.fillStyle = '#FF0000';
-        ctx.fillRect(plant.x - 25, plant.y - 65, 50, 5);
-        ctx.fillStyle = '#00FF00';
-        ctx.fillRect(plant.x - 25, plant.y - 65, plantHpPercent * 50, 5);
-    });
-
-    // 좀비 그리기
-    zombies.forEach(z => {
-        if (isZombieLoaded) {
-            ctx.drawImage(zombieImage, z.x, z.y, z.width, z.height);
-        } else {
-            ctx.fillStyle = '#4B5320';
-            ctx.fillRect(z.x, z.y, z.width, z.height);
-        }
-    });
-
-    // 좀비 체력바
-    zombies.forEach(z => {
-        const zombieHpPercent = Math.max(0, Math.min(1, z.hp / z.maxHp));
-        ctx.fillStyle = '#FF0000';
-        ctx.fillRect(z.x, z.y - 15, z.width, 6);
-        ctx.fillStyle = '#00FF00';
-        ctx.fillRect(z.x, z.y - 15, zombieHpPercent * z.width, 6);
-    });
-
-    // 투사체
-    projectiles.forEach(p => {
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, 7, 0, Math.PI * 2);
-        ctx.fillStyle = '#00FF00';
-        ctx.fill();
-    });
-
-    // 태양
-    const now = Date.now();
-    suns.forEach(s => {
-        let currentAlpha = 1.0;
-        if (s.landedTime !== null) {
-            const elapsed = now - s.landedTime;
-            if (elapsed > 3000) {
-                currentAlpha = 0.6 + Math.sin(elapsed * 0.015) * 0.4;
-            }
-        }
-
-        ctx.save();
-        ctx.globalAlpha = Math.max(0.1, Math.min(1, currentAlpha));
-        if (isSunLoaded) {
-            ctx.drawImage(sunImage, s.x, s.y, s.width, s.height);
-        } else {
-            ctx.beginPath();
-            ctx.arc(s.x + 20, s.y + 20, 15, 0, Math.PI * 2);
-            ctx.fillStyle = '#FFFF00';
-            ctx.fill();
-        }
-        ctx.restore();
-    });
-
-    // 게임 오버 효과
-    if (gameOverEffect.active && isGoldenLoaded) {
-        const centerX = canvas.width / 2;
-        const centerY = canvas.height / 2;
-
-        const screenDiagonal = Math.sqrt(canvas.width * canvas.width + canvas.height * canvas.height);
-        const imgDiagonal = Math.sqrt(goldenImage.width * goldenImage.width + goldenImage.height * goldenImage.height);
-        const minCoverScale = Math.max(1.5, screenDiagonal / imgDiagonal);
-
-        const currentScale = gameOverEffect.scale;
-        const scaledWidth = goldenImage.width * currentScale;
-        const scaledHeight = goldenImage.height * currentScale;
-
-        ctx.save();
-        ctx.globalAlpha = Math.min(0.95, gameOverEffect.alpha);
-        ctx.drawImage(
-            goldenImage,
-            centerX - scaledWidth / 2,
-            centerY - scaledHeight / 2,
-            scaledWidth,
-            scaledHeight
-        );
-        ctx.restore();
-
-        if (gameOverEffect.scale >= minCoverScale) {
-            ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-            ctx.fillStyle = '#FFFFFF';
-            ctx.font = 'bold 60px Arial';
-            ctx.textAlign = 'center';
-            ctx.fillText('GAME OVER', canvas.width / 2, canvas.height / 2 - 50);
-
-            ctx.font = '36px Arial';
-            ctx.fillStyle = '#FFD700';
-            ctx.fillText(`최종 웨이브: ${currentWave}`, canvas.width / 2, canvas.height / 2 + 50);
-            ctx.textAlign = 'left';
-        }
-    } else if (isGameOver && !gameOverEffect.active) {
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-        ctx.fillStyle = '#FF0000';
-        ctx.font = 'bold 60px Arial';
-        ctx.textAlign = 'center';
-        ctx.fillText('GAME OVER', canvas.width / 2, canvas.height / 2 - 20);
-
-        ctx.fillStyle = '#FFF';
-        ctx.font = '24px Arial';
-        ctx.fillText(`최종 진행 웨이브: ${currentWave}`, canvas.width / 2, canvas.height / 2 + 40);
-        ctx.textAlign = 'left';
+        drawHealthBar(plant.x - 25, plant.y - 65, 50, 5, plant.hp / plant.maxHp);
     }
 }
 
-function gameLoop() {
-    update();
-    draw();
-    requestAnimationFrame(gameLoop);
+function drawZombies() {
+    for (const zombie of zombies) {
+        if (IMG.zombie.loaded) {
+            ctx.drawImage(IMG.zombie, zombie.x, zombie.y, zombie.w, zombie.h);
+        } else {
+            ctx.fillStyle = '#4B5320';
+            ctx.fillRect(zombie.x, zombie.y, zombie.w, zombie.h);
+        }
+
+        drawHealthBar(zombie.x + (zombie.w - 50) / 2, zombie.y - 10, 50, 4, zombie.hp / zombie.maxHp);
+    }
 }
 
-window.onload = init;
+function drawHealthBar(x, y, w, h, pct) {
+    const clamped = Math.max(0, Math.min(1, pct));
+    ctx.fillStyle = '#600';
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = clamped > 0.5 ? '#0D0' : clamped > 0.25 ? '#DD0' : '#F60';
+    ctx.fillRect(x, y, clamped * w, h);
+}
+
+function drawProjectiles() {
+    ctx.fillStyle = '#7FFF00';
+    for (const projectile of projectiles) {
+        ctx.beginPath();
+        ctx.arc(projectile.x, projectile.y, 6, 0, Math.PI * 2);
+        ctx.fill();
+    }
+}
+
+function drawSuns(now) {
+    for (const sun of suns) {
+        let alpha = 1;
+        if (sun.landed !== null) {
+            const elapsed = now - sun.landed;
+            if (elapsed > 3000) alpha = 0.6 + Math.sin(elapsed * 0.015) * 0.4;
+        }
+
+        ctx.save();
+        ctx.globalAlpha = Math.max(0.1, Math.min(1, alpha));
+        if (IMG.sun.loaded) {
+            ctx.drawImage(IMG.sun, sun.x, sun.y, sun.w, sun.h);
+        } else {
+            ctx.beginPath();
+            ctx.arc(sun.x + 22, sun.y + 22, 18, 0, Math.PI * 2);
+            ctx.fillStyle = '#FFD700';
+            ctx.fill();
+        }
+        ctx.restore();
+    }
+}
+
+function drawGameOver() {
+    const img = IMG.gameover;
+    if (gameOverFX.active && img.loaded) {
+        const cx = viewW / 2;
+        const cy = viewH / 2;
+        const diag = Math.sqrt(viewW ** 2 + viewH ** 2);
+        const imgDiag = Math.sqrt(img.width ** 2 + img.height ** 2);
+        const coverScale = Math.max(1.5, diag / imgDiag);
+        const scale = gameOverFX.scale;
+
+        ctx.save();
+        ctx.globalAlpha = Math.min(0.95, gameOverFX.alpha);
+        ctx.drawImage(
+            img,
+            cx - img.width * scale / 2,
+            cy - img.height * scale / 2,
+            img.width * scale,
+            img.height * scale
+        );
+        ctx.restore();
+
+        if (scale >= coverScale) drawGameOverText();
+    } else {
+        drawGameOverText();
+    }
+}
+
+function drawGameOverText() {
+    ctx.fillStyle = 'rgba(0,0,0,0.82)';
+    ctx.fillRect(0, 0, viewW, viewH);
+
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 64px Arial';
+    ctx.fillStyle = '#FF3300';
+    ctx.shadowColor = 'rgba(255,50,0,0.5)';
+    ctx.shadowBlur = 20;
+    ctx.fillText('GAME OVER', viewW / 2, viewH / 2 - 40);
+    ctx.shadowBlur = 0;
+
+    ctx.font = '34px Arial';
+    ctx.fillStyle = '#FFD700';
+    ctx.fillText(`최종 웨이브 ${currentWave}`, viewW / 2, viewH / 2 + 30);
+
+    ctx.font = '20px Arial';
+    ctx.fillStyle = '#AAA';
+    ctx.fillText('클릭하면 다시 시작합니다', viewW / 2, viewH / 2 + 80);
+    ctx.textAlign = 'left';
+}
+
+function loop(now) {
+    const dt = Math.min(3, Math.max(0.25, (now - lastFrameTime) / 16.667 || 1));
+    update(now, dt);
+    draw(now);
+    lastFrameTime = now;
+    requestAnimationFrame(loop);
+}
+
+window.addEventListener('load', init);
